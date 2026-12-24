@@ -1,0 +1,17 @@
+// @ts-nocheck -- throwaway e2e proof: signed-out desktop app against the public sign-in host, launched offline
+import * as CP from "node:child_process"; import * as FS from "node:fs"; import * as P from "node:path"; import { it } from "vite-plus/test"; import { out, sleep } from "./e2eSrv.ts"; import * as D from "./e2eDesk.ts";
+const L = D.LABEL; const sudo = (...a) => { const r = CP.spawnSync("sudo", ["-n", ...a], { encoding: "utf8" }); if (r.status) throw new Error(`sudo ${a.join(" ")}: ${r.stderr}`); };
+const route = () => /interface: (\S+)/.exec(CP.spawnSync("route", ["-n", "get", "default"], { encoding: "utf8" }).stdout)?.[1] ?? null;
+it("real host, offline launch", async () => {
+  D.os(); const conf = { T3CODE_CLERK_PUBLISHABLE_KEY: "pk_live_" + Buffer.from("clerk.t3.codes$").toString("base64"), T3CODE_CLERK_JWT_TEMPLATE: "t3-relay", T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "rig", T3CODE_RELAY_URL: "https://relay.invalid" }; Object.assign(process.env, conf); FS.writeFileSync(P.join(D.repo, ".env.local"), Object.entries(conf).map(([k, v]) => `${k}=${v}\n`).join(""));
+  const root = P.join(D.tmp("real"), "app"), dev = route(); D.build(L); let a; const log = []; let T = 0; const at = () => ((Date.now() - T) / 1e3).toFixed(1) + "s";
+  const start = async () => { a = await D.launch(root, { providerInstances: D.acp() }); T = Date.now(); log.length = 0; const u = (q) => q.url().replace(/\?.*/, ""); a.page.on("requestfailed", (q) => /clerk\.t3/.test(q.url()) && log.push(`${at()} FAILED ${u(q)} ${q.failure()?.errorText}`)); a.page.on("response", (q) => /clerk\.t3/.test(q.url()) && log.push(`${at()} ${q.status()} ${q.fromServiceWorker() ? "sw " : ""}${u(q)}`)); a.page.on("console", (m) => /clerk/i.test(m.text()) && log.push(`${at()} console ${m.text().slice(0, 120)}`)); };
+  const state = () => a.page.evaluate(() => { const c = globalThis.Clerk; return JSON.stringify({ onLine: navigator.onLine, loaded: c?.loaded ?? null, status: c?.status ?? null, sidebar: [...document.querySelectorAll("button")].map((b) => b.textContent.trim()).find((t) => /T3 Connect/.test(t)) ?? null }); }).catch((e) => String(e).slice(0, 80));
+  const watch = async (what, secs, stop) => { let last = ""; const t = Date.now(); while (Date.now() - t < secs * 1000) { const s = await state(); if (s !== last) out(`${L} ${what} +${((Date.now() - t) / 1e3).toFixed(1)}s ${s}`); last = s; if (stop && /"loaded":true/.test(s)) return; await sleep(400); } };
+  try {
+    await start(); await a.onboarded(); await D.skipFirstRun(a.page); await watch("online launch", 30, true); await sleep(3000); out(`${L} online log ${log.join(" ; ").slice(0, 900)}`); await a.close(); await sleep(1500);
+    await start(); await watch("second online launch", 30, true); await sleep(2000); await a.close(); await sleep(1500);
+    CP.spawn("sudo", ["-n", "sh", "-c", `sleep 240; ifconfig ${dev} up`], { detached: true, stdio: "ignore" }).unref(); sudo("ifconfig", dev, "down"); await start(); await watch("no network", 60, false); out(`${L} offline log ${log.join(" ; ").slice(0, 900)}`);
+    sudo("ifconfig", dev, "up"); await D.until(route, 60_000, "route"); await watch("network back", 40, false); out(`${L} RESULT real host after network back ${await state()} | ${log.slice(-6).join(" ; ").slice(0, 700)}`); await D.shot(a.page, "real-network-back"); await a.page.reload(); await watch("after a manual reload", 20, true); out(`${L} done`);
+  } finally { if (!route()) sudo("ifconfig", dev, "up"); await a?.close(); }
+}, 900_000);
