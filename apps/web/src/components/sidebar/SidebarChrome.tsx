@@ -38,6 +38,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { CUSTOM_UTILITY_NAV_ITEMS } from "../../custom/registry";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -331,6 +332,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          {CUSTOM_UTILITY_NAV_ITEMS.map(({ id, label, to, Icon }) => (
+            <SidebarUtilityItem
+              key={id}
+              icon={<Icon />}
+              label={label}
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({ to });
+              }}
+            />
+          ))}
         </>
       )}
       <SidebarThreadUndoNotice />
